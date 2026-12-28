@@ -1,0 +1,152 @@
+diff --git a/ops/fps/src/sampling.cpp b/ops/fps/src/sampling.cpp
+index c85e9df..6a66ae3 100755
+--- a/ops/fps/src/sampling.cpp
++++ b/ops/fps/src/sampling.cpp
+@@ -1,11 +1,9 @@
+ #include <torch/serialize/tensor.h>
+ #include <ATen/cuda/CUDAContext.h>
+ #include <vector>
+-#include <THC/THC.h>
+ 
+ #include "sampling_gpu.h"
+ 
+-extern THCState *state;
+ #define CHECK_CUDA(x) do { \
+   if (!x.type().is_cuda()) { \
+     fprintf(stderr, "%s must be CUDA tensor at %s:%d\n", #x, __FILE__, __LINE__); \
+diff --git a/tools/compress.py b/tools/compress.py
+index 688ec1d..c80c8ed 100755
+--- a/tools/compress.py
++++ b/tools/compress.py
+@@ -175,10 +175,10 @@ def compress():
+ 
+         if uniform:
+             if max_depth_error > accuracy + 0.00001:
+-                AssertionError('Reconstruction error... Please check...')
++                raise AssertionError('Reconstruction error... Please check...')
+         if not uniform:
+             if max_depth_error > accuracy + 0.06 + 0.00001:
+-                AssertionError('Reconstruction error... Please check...')
++                raise AssertionError('Reconstruction error... Please check...')
+ 
+         chamfer_dist_ours = calc_chamfer_distance(point_cloud, point_cloud_rec, out=False)
+         point_to_point_result, point_to_plane_result = calc_point_to_point_plane_psnr(point_cloud, point_cloud_rec, out=False)
+diff --git a/tools/compress_datalist.py b/tools/compress_datalist.py
+index 513f359..087424b 100755
+--- a/tools/compress_datalist.py
++++ b/tools/compress_datalist.py
+@@ -183,10 +183,10 @@ def compress():
+ 
+                 if uniform:
+                     if max_depth_error > accuracy + 0.00001:
+-                        AssertionError('Reconstruction error... Please check...')
++                        raise AssertionError('Reconstruction error... Please check...')
+                 if not uniform:
+                     if max_depth_error > accuracy + 0.06 + 0.00001:
+-                        AssertionError('Reconstruction error... Please check...')
++                        raise AssertionError('Reconstruction error... Please check...')
+ 
+                 chamfer_dist_ours = calc_chamfer_distance(point_cloud, point_cloud_rec, out=False)
+                 point_to_point_result, point_to_plane_result = calc_point_to_point_plane_psnr(point_cloud, point_cloud_rec, out=False)
+@@ -201,7 +201,7 @@ def compress():
+ 
+     with futures.ThreadPoolExecutor(args.workers) as executor:
+         if args.output:
+-            executor.map(compress_dataset, np.arange(len(dataset)))
++            list(executor.map(compress_dataset, np.arange(len(dataset))))
+         else:
+             list(tqdm(executor.map(compress_dataset, np.arange(len(dataset))), total=len(dataset)))
+ 
+diff --git a/tools/decompress.py b/tools/decompress.py
+index e1c98e6..1e5e1da 100755
+--- a/tools/decompress.py
++++ b/tools/decompress.py
+@@ -128,11 +128,11 @@ def decompress():
+         if uniform:
+             if max_depth_error > accuracy + 0.00001:
+                 print('Does the the uniform or non-uniform compression framework matches the compress processing?')
+-                AssertionError('reconstruction error..... please check')
++                raise AssertionError('reconstruction error..... please check')
+         if not uniform:
+             if max_depth_error > accuracy + 0.06 + 0.00001:
+                 print('Does the the uniform or non-uniform compression framework matches the compress processing?')
+-                AssertionError('reconstruction error..... please check')
++                raise AssertionError('reconstruction error..... please check')
+ 
+         chamfer_dist_ours = calc_chamfer_distance(point_cloud, point_cloud_rec, out=False)
+         point_to_point_result, point_to_plane_result = calc_point_to_point_plane_psnr(point_cloud, point_cloud_rec, out=False)
+diff --git a/utils/compress_utils.py b/utils/compress_utils.py
+index 43c907c..0fff88a 100755
+--- a/utils/compress_utils.py
++++ b/utils/compress_utils.py
+@@ -154,7 +154,7 @@ def compress_point_cloud(basic_compressor, plane_param, cluster_idx, salience_le
+     if salience_level is not None:
+         original_data['salience_level'] = salience_level.astype(np.uint8)
+     contour_map, idx_sequence = ContourExtractor.extract_contour(cluster_idx)
+-    contour_map = contour_map.astype(np.bool)
++    contour_map = contour_map.astype(bool)
+     contour_map = np.packbits(contour_map, axis=None)  # same as before
+     original_data['contour_map'] = contour_map.astype(np.uint8)
+     original_data['idx_sequence'] = idx_sequence.astype(np.uint16)
+@@ -198,7 +198,7 @@ def read_compressed_bitstream(file, uniform=True):
+ 
+ def decompress_point_cloud(compressed_data, basic_compressor, model_num, H, W):
+     decompressed_data = basic_compressor.decompress_dict(compressed_data)
+-    plane_param = np.ndarray(shape=(model_num, 4), dtype=np.float32, buffer=decompressed_data['plane_param'])
++    plane_param = np.frombuffer(decompressed_data['plane_param'], dtype=np.float32).reshape(-1, 4)
+     contour_map = np.ndarray(shape=(-1,), dtype=np.uint8, buffer=decompressed_data['contour_map'])
+     contour_map = np.unpackbits(contour_map)
+     contour_map = np.reshape(contour_map, (H, W))
+@@ -218,13 +218,13 @@ def compress_plane_idx_map(plane_idx, single_line=True):
+     if not single_line:
+         from utils.contour_utils import ContourExtractorDoubleDirection
+         contour_map, idx_sequence = ContourExtractorDoubleDirection.extract_contour(plane_idx)
+-        contour_map = contour_map.astype(np.bool)
++        contour_map = contour_map.astype(bool)
+         # for boolean data, packbits can save 1/8 (8 boolean to 1 uint8)
+         contour_map = np.packbits(contour_map, axis=None)  # shape=(-1,), dtype=np.uint8
+     else:
+         from utils.contour_utils import ContourExtractor
+         contour_map, idx_sequence = ContourExtractor.extract_contour(plane_idx)
+-        contour_map = contour_map.astype(np.bool)
++        contour_map = contour_map.astype(bool)
+         contour_map = np.packbits(contour_map, axis=None)  # same as before
+     return contour_map, idx_sequence
+ 
+diff --git a/utils/evaluate_metrics.py b/utils/evaluate_metrics.py
+index e413365..e5e76c3 100755
+--- a/utils/evaluate_metrics.py
++++ b/utils/evaluate_metrics.py
+@@ -51,10 +51,10 @@ def calc_point_to_point_plane_psnr(points1, points2, idx1=None, idx2=None, r=59.
+     pc_2 = points2[np.where(np.sum(points2, -1) != 0)]
+     if idx1 is None:
+         t1 = cKDTree(pc_1, balanced_tree=False)
+-        _, idx1 = t1.query(pc_2, n_jobs=-1)
++        _, idx1 = t1.query(pc_2, workers=-1)
+     if idx2 is None:
+         t2 = cKDTree(pc_2, balanced_tree=False)
+-        _, idx2 = t2.query(pc_1, n_jobs=-1)
++        _, idx2 = t2.query(pc_1, workers=-1)
+ 
+     max_energy = 3 * r * r
+     pc_1_ngb = pc_2[idx2]
+diff --git a/utils/segment_utils.py b/utils/segment_utils.py
+index 87211b9..fd9e236 100755
+--- a/utils/segment_utils.py
++++ b/utils/segment_utils.py
+@@ -118,9 +118,12 @@ class PointCloudSegment:
+             if cpu:
+                 depth_dif = self.calc_plane_residual_vertical(point_cloud, ground_model)
+                 pc_left = point_cloud[np.where(depth_dif > ground_threshold)]
+-                center_idx = fps.furthest_point_sample(torch.from_numpy(np.expand_dims(pc_left, 0)).float().cuda(),
+-                                                       cluster_num)
+-                center_idx = center_idx[0].cpu().numpy()
++                # farthest point sampling on the CPU, starting at point 0 as sampling_gpu.cu does
++                center_idx = np.zeros(cluster_num, dtype=np.int64)
++                dist = np.full(pc_left.shape[0], np.inf, dtype=np.float32)
++                for i in range(1, cluster_num):
++                    dist = np.minimum(dist, np.sum((pc_left - pc_left[center_idx[i - 1]]) ** 2, -1))
++                    center_idx[i] = np.argmax(dist)
+                 cluster_centers = pc_left[center_idx]
+ 
+                 # segment ground and cluster points
